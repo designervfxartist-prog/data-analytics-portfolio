@@ -1,0 +1,32 @@
+SELECT
+    (app.created_at AT TIME ZONE 'UTC')::date AS created_date,
+    org.name AS organization_name,
+    loc.address ->> 'en' AS location_address,
+    COUNT(*) FILTER (WHERE app.status = 6) AS approved_issued,
+    COUNT(*) FILTER (WHERE app.status = 7) AS closed,
+    COUNT(*) FILTER (WHERE app.status = 5) AS declined,
+    COUNT(*) FILTER (WHERE app.status = 3) AS scoring_passed
+FROM lending.applications app
+JOIN users.agent_profiles ap
+    ON ap.tax_id = COALESCE(
+        app.metadata ->> 'agent_tax_id',
+        app.metadata ->> 'sender_tax_id'
+    )
+JOIN partners.agents ag
+    ON ag.user_id = ap.agent_id
+JOIN partners.locations loc
+    ON loc.id = ag.location_id
+LEFT JOIN partners.organizations org
+    ON org.id = loc.organization_id
+WHERE app.partner_code = 'partner_alpha'
+  AND app.created_at >= TIMESTAMPTZ '2025-01-01 00:00:00+00:00'
+  AND app.created_at <  TIMESTAMPTZ '2026-01-01 00:00:00+00:00'
+GROUP BY
+    (app.created_at AT TIME ZONE 'UTC')::date,
+    org.id,
+    org.name,
+    loc.id,
+    loc.address ->> 'en'
+ORDER BY
+    created_date,
+    org.name DESC;
