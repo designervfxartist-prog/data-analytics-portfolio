@@ -1,0 +1,95 @@
+WITH base AS (
+    SELECT
+        app.created_at::date AS created_date,
+        app.channel_code AS channel,
+        emp.full_name AS employee_name,
+        org.title AS organization_name,
+        mgr.full_name AS supervisor_name,
+        COUNT(*) FILTER (WHERE app.status_id = 1) AS draft,
+        COUNT(*) FILTER (WHERE app.status_id = 2) AS pending,
+        COUNT(*) FILTER (WHERE app.status_id = 6) AS issued,
+        COUNT(*) FILTER (WHERE app.status_id = 7) AS closed,
+        COUNT(*) FILTER (WHERE app.status_id = 5) AS declined,
+        COUNT(*) FILTER (WHERE app.status_id = 3) AS approved,
+        COUNT(*) FILTER (WHERE app.status_id IN (1, 2, 3, 5, 6, 7)) AS total,
+        CASE
+            WHEN ext.provider_id = 1 THEN 'Provider_A'
+            WHEN ext.provider_id = 2 THEN 'Provider_B'
+            WHEN ext.provider_id = 3 THEN 'Provider_C'
+            WHEN ext.provider_id = 4 THEN 'Provider_D'
+            ELSE 'Unknown'
+        END AS provider
+    FROM core_schema.applications app
+    LEFT JOIN core_schema.external_applications ext
+        ON app.id = ext.application_id
+    LEFT JOIN users_schema.profiles prof
+        ON prof.tax_id = COALESCE(
+            app.meta_data ->> 'primary_tax_id',
+            app.meta_data ->> 'secondary_tax_id'
+        )
+    LEFT JOIN org_schema.employees emp
+        ON emp.user_id = prof.account_id
+    LEFT JOIN org_schema.branches br
+        ON br.id = emp.branch_id
+    LEFT JOIN org_schema.organizations org
+        ON org.id = br.organization_id
+    LEFT JOIN org_schema.supervisors mgr
+        ON org.supervisor_id = mgr.id
+    WHERE app.status_id IN (1, 2, 3, 5, 6, 7)
+      AND (
+          app.created_at::date = CURRENT_DATE
+          [[ OR app.created_at::date >= {{start_date}}::date ]]
+          [[ AND app.created_at::date <= {{end_date}}::date ]]
+      )
+      [[ AND app.channel_code = {{channel}} ]]
+      [[ AND CASE
+          WHEN ext.provider_id = 1 THEN 'Provider_A'
+          WHEN ext.provider_id = 2 THEN 'Provider_B'
+          WHEN ext.provider_id = 3 THEN 'Provider_C'
+          WHEN ext.provider_id = 4 THEN 'Provider_D'
+          ELSE 'Unknown'
+      END = {{provider}} ]]
+      AND app.channel_code IS NOT NULL
+    GROUP BY
+        app.created_at::date,
+        app.channel_code,
+        emp.full_name,
+        org.title,
+        ext.provider_id,
+        mgr.full_name
+)
+SELECT
+    employee_name,
+    created_date,
+    organization_name,
+    supervisor_name,
+    channel,
+    provider,
+    draft,
+    pending,
+    issued,
+    closed,
+    declined,
+    approved,
+    total
+FROM base
+UNION ALL
+SELECT
+    'Total' AS employee_name,
+    NULL AS created_date,
+    NULL AS organization_name,
+    NULL AS supervisor_name,
+    NULL AS channel,
+    NULL AS provider,
+    SUM(draft) AS draft,
+    SUM(pending) AS pending,
+    SUM(issued) AS issued,
+    SUM(closed) AS closed,
+    SUM(declined) AS declined,
+    SUM(approved) AS approved,
+    SUM(total) AS total
+FROM base
+ORDER BY
+    created_date NULLS LAST,
+    organization_name NULLS LAST;
+      
